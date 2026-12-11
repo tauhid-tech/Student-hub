@@ -655,11 +655,19 @@ function listenAsHost(roomId) {
     status: "waiting"
   });
   roomRef.onDisconnect().remove();
+
+  // Clear the subject queue if we disconnect before anyone joins,
+  // so the next student can host a fresh match instead of hitting a dead entry.
+  const queueRef = db.ref(`queue/${selectedSubject}`);
+  queueRef.onDisconnect().remove();
+
   roomRef.on("value", snapshot => {
     const data = snapshot.val();
     if (data && data.p2 && data.status === "waiting") {
       clearTimeout(searchTimeout);
       roomRef.update({ status: "playing" });
+      // Match formed — clear the queue now so future students get a fresh host slot.
+      queueRef.remove();
       initLiveMatch(data.p1.name, data.p2.name);
     }
   });
@@ -676,51 +684,15 @@ function joinAsGuest(roomId) {
         p2: { name: myPlayerName, score: 0 },
         status: "playing"
       });
+      db.ref(`queue/${selectedSubject}`).remove();
       initLiveMatch(data.p1.name, myPlayerName);
+    } else {
+      // Stale queue entry pointing at a room that no longer exists.
+      // Clear it and retry as host instead of silently hanging until timeout.
+      db.ref(`queue/${selectedSubject}`).remove().then(() => startMatchmaking());
     }
   });
 }
-    
-
-    function listenAsHost(roomId) {
-      roomRef = db.ref(`rooms/${roomId}`);
-      activeQuestions = shuffleArray(questionBanks[selectedSubject]).slice(0, 5);
-
-      roomRef.set({
-        questions: activeQuestions,
-        p1: { name: myPlayerName, score: 0 },
-        p2: null,
-        status: "waiting"
-      });
-
-      roomRef.onDisconnect().remove();
-
-      roomRef.on("value", snapshot => {
-        const data = snapshot.val();
-        if (data && data.p2 && data.status === "waiting") {
-          clearTimeout(searchTimeout);
-          roomRef.update({ status: "playing" });
-          initLiveMatch(data.p1.name, data.p2.name);
-        }
-      });
-    }
-
-    function joinAsGuest(roomId) {
-      clearTimeout(searchTimeout);
-      roomRef = db.ref(`rooms/${roomId}`);
-
-      roomRef.once("value").then(snapshot => {
-        const data = snapshot.val();
-        if (data) {
-          activeQuestions = data.questions;
-          roomRef.update({
-            p2: { name: myPlayerName, score: 0 },
-            status: "playing"
-          });
-          initLiveMatch(data.p1.name, myPlayerName);
-        }
-      });
-    }
 
     // ==========================================
     // 4. LIVE BATTLE LOOP & REAL-TIME SYNC
